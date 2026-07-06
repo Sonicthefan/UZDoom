@@ -30,15 +30,32 @@
 #include "releasepage.h"
 #include "settingspage.h"
 #include "version.h"
+#include "themedata.h"
+
+#ifdef HAS_UPDATER
+#include "updatebuttonbar.h"
+#include "curl_loader.h"
+#endif
 
 bool LauncherWindow::ExecModal(FStartupSelectionInfo& info)
 {
-	Size screenSize = GetScreenSize();
-	double windowWidth = 615.0;
-	double windowHeight = 700.0;
+	unsigned width = 650, height = 800;
 
-	auto launcher = std::make_unique<LauncherWindow>(info);
-	launcher->SetFrameGeometry((screenSize.width - windowWidth) * 0.5, (screenSize.height - windowHeight) * 0.5, windowWidth, windowHeight);
+#ifdef HAS_UPDATER
+	LoadCurl();
+	if (IsCurlLoaded()) height += 34;
+#endif
+
+	if (info.LauncherWidth > 0) width = info.LauncherWidth;
+	if (info.LauncherHeight > 0) height = info.LauncherHeight;
+
+	auto launcher = std::make_unique<LauncherWindow>(info, WindowParams{
+		.size = { width, height },
+		.resizable = true,
+		.minSize = { 550, 450 },
+		.centered = true,
+	});
+
 	launcher->Show();
 
 	DisplayWindow::RunLoop();
@@ -46,13 +63,16 @@ bool LauncherWindow::ExecModal(FStartupSelectionInfo& info)
 	return launcher->ExecResult;
 }
 
-LauncherWindow::LauncherWindow(FStartupSelectionInfo& info) : Widget(nullptr, WidgetType::Window), Info(&info)
+LauncherWindow::LauncherWindow(FStartupSelectionInfo& info, struct WindowParams params) : Widget(nullptr, WidgetType::Window, RenderAPI::Unspecified, params), Info(&info)
 {
 	SetWindowTitle(GAMENAME);
+	this->SetStyleColor("background-color", Theme::getHeader(COLOR_BACKGROUND));
 
 	Banner = new LauncherBanner(this, info.prideColors, info.prideMix);
 	Pages = new TabWidget(this);
+	Pages->SetStyleColor("background-color", Theme::getMain(COLOR_BACKGROUND));
 	Buttonbar = new LauncherButtonbar(this);
+	Buttonbar->SetStyleColor("background-color", Theme::getMain(COLOR_BACKGROUND));
 
 	bool releasenotes = info.isNewRelease && info.notifyNewRelease;
 
@@ -60,6 +80,14 @@ LauncherWindow::LauncherWindow(FStartupSelectionInfo& info) : Widget(nullptr, Wi
 	Settings = new SettingsPage(this, info);
 	Network = new NetworkPage(this, info);
 	About = new AboutPage(this, info);
+
+#ifdef HAS_UPDATER
+	if(IsCurlLoaded())
+	{
+		UpdateBar = new UpdateButtonBar(this, Settings);
+		UpdateBar->Hide();
+	}
+#endif
 
 	if (releasenotes)
 	{
@@ -78,8 +106,32 @@ LauncherWindow::LauncherWindow(FStartupSelectionInfo& info) : Widget(nullptr, Wi
 
 	Pages->SetCurrentIndex(0);
 	Pages->GetCurrentWidget()->SetFocus();
+
+#ifdef HAS_UPDATER
+	if(IsCurlLoaded())
+	{
+		UpdateBar->CheckForUpdate();
+	}
+#endif
 }
 
+void LauncherWindow::ForceCheckUpdate()
+{
+#ifdef HAS_UPDATER
+	if(IsCurlLoaded())
+	{
+		UpdateBar->CheckForUpdate(true);
+	}
+#endif
+}
+
+#ifndef HAS_UPDATER
+void LauncherWindow::OnWindowClose()
+{
+	Close();
+}
+
+#endif
 void LauncherWindow::UpdatePlayButton()
 {
 	Buttonbar->UpdateLanguage();
@@ -135,6 +187,12 @@ void LauncherWindow::UpdateLanguage()
 	}
 	Buttonbar->UpdateLanguage();
 
+#ifdef HAS_UPDATER
+	if(IsCurlLoaded())
+	{
+		UpdateBar->UpdateLanguage();
+	}
+#endif
 	OnGeometryChanged();
 }
 
@@ -145,11 +203,24 @@ void LauncherWindow::OnClose()
 
 void LauncherWindow::OnGeometryChanged()
 {
-	double top = 0.0;
+	Info->LauncherWidth = GetWidth();
+	Info->LauncherHeight = GetHeight();
+
+	double top = Banner->GetPreferredHeight();
 	double bottom = GetHeight();
 
-	Banner->SetFrameGeometry(0.0, top, GetWidth(), Banner->GetPreferredHeight());
-	top += Banner->GetPreferredHeight();
+	if (top > bottom/3) top = 0;
+
+	Banner->SetFrameGeometry(0, 0, GetWidth(), top);
+
+#ifdef HAS_UPDATER
+	if(IsCurlLoaded())
+	{
+		double updateBarHeight = UpdateBar->GetPreferredHeight();
+		UpdateBar->SetFrameGeometry(0.0, top, GetWidth(), updateBarHeight);
+		top += updateBarHeight + UpdateBar->GetMargin();
+	}
+#endif
 
 	bottom -= Buttonbar->GetPreferredHeight();
 	Buttonbar->SetFrameGeometry(0.0, bottom, GetWidth(), Buttonbar->GetPreferredHeight());
